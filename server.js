@@ -123,13 +123,13 @@ async function updateLoop() {
 let updateInterval;
 
 function startService() {
-  console.log('🚀 Service started - fetching real BTC data every 3 seconds');
+  console.log('🚀 Service started - fetching real BTC data every 1 second');
   
   // Initial update
   updateLoop();
   
-  // Update every 3 seconds
-  updateInterval = setInterval(updateLoop, 3000);
+  // Update every 1 second for faster dashboard updates
+  updateInterval = setInterval(updateLoop, 1000);
 }
 
 // Graceful shutdown
