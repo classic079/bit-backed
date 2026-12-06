@@ -60,7 +60,7 @@ There is no other route. This is that JSON response, rendered in a browser from 
 
 ## Tech stack
 
-- Node.js 18 or newer (`package.json` engines field). Developed against the language features used here; no lockfile is committed.
+- Node.js 18 or newer (`package.json` `engines`). No lockfile is committed. `GET /` was exercised on Node 22.
 - [Express](https://expressjs.com/) 4 — HTTP server
 - [axios](https://github.com/axios/axios) — exchange requests
 - [firebase-admin](https://firebase.google.com/docs/admin/setup) 12 — Realtime Database writes
