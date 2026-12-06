@@ -1,92 +1,110 @@
-# BTC Data Service for Firebase
+# Bit Backed
 
-This service fetches real Bitcoin price and volume data from Binance and pushes it to your Firebase Realtime Database.
+A Node.js service that polls public Bitcoin price APIs and writes the latest quote, plus a short rolling history, to Firebase Realtime Database.
 
-## Features
-- ✅ Real BTC price from Binance
-- ✅ Real trading volume (in BTC)
-- ✅ Updates every 3 seconds
-- ✅ Stores last 2000 data points (~33 hours)
-- ✅ Free to run on Render.com
+This repository is the writer. It has no dashboard. `GET /` is a health check and does not return the price.
 
-## Deployment Steps
+## What it does
 
-### 1. Get Firebase Service Account Key
+On startup, `server.js` initializes the Firebase Admin SDK from environment variables and then polls once a second. Each tick tries these public endpoints in order and keeps the first response that succeeds:
 
-1. Go to Firebase Console: https://console.firebase.google.com
-2. Select your project (btc-dashboard-53e09)
-3. Click Settings (gear icon) → Project Settings
-4. Go to "Service Accounts" tab
-5. Click "Generate New Private Key"
-6. Download the JSON file
+1. [Coinbase](https://api.coinbase.com/v2/prices/BTC-USD/spot) spot price for `BTC-USD`
+2. [Kraken](https://api.kraken.com/0/public/Ticker?pair=XBTUSD) ticker for `XBTUSD`
+3. [Binance US](https://api.binance.us/api/v3/ticker/24hr?symbol=BTCUSDT) 24-hour ticker for `BTCUSDT`
+4. [CoinGecko](https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_vol=true&include_24hr_change=true) simple price for `bitcoin`
 
-### 2. Deploy to Render
+A successful tick writes:
 
-1. Go to https://render.com
-2. Click "New +" → "Web Service"
-3. Connect your GitHub account
-4. Create a new GitHub repository with these files
-5. Select the repository
-6. Configure:
-   - **Name**: btc-data-service
-   - **Environment**: Node
-   - **Build Command**: `npm install`
-   - **Start Command**: `npm start`
+| Path | Contents |
+| --- | --- |
+| `currentPrice` | The quote object from the source that answered |
+| `priceHistory/points` | `{ t, price, vol }` samples, trimmed to the last 2,000 |
+| `priceHistory/lastUpdate` | Timestamp of that quote |
+| `priceHistory/basePrice` | Price from that quote |
 
-### 3. Set Environment Variables
+The next tick does not wait for the previous Firebase write to finish. A slow write can overlap the next one. Each tick also reads the entire `priceHistory/points` array and writes it back.
 
-In Render dashboard, add these environment variables:
+The comment in `server.js` says 2,000 points is about 33 hours at one-minute intervals. The timer is one second, so a full buffer is about 33 minutes when every tick succeeds.
 
-```
-FIREBASE_PROJECT_ID=btc-dashboard-53e09
-FIREBASE_DATABASE_URL=https://btc-dashboard-53e09-default-rtdb.firebaseio.com
-FIREBASE_API_KEY=AIzaSyDMq4I4AXQ1dIE5P16fP-BhYCesh_6KvJ4
-FIREBASE_AUTH_DOMAIN=btc-dashboard-53e09.firebaseapp.com
-FIREBASE_STORAGE_BUCKET=btc-dashboard-53e09.firebasestorage.app
-FIREBASE_MESSAGING_SENDER_ID=848378804701
-FIREBASE_APP_ID=1:848378804701:web:7c342ae86b7e5927f74834
+## What the numbers mean
 
-# From the service account JSON file:
-FIREBASE_CLIENT_EMAIL=firebase-adminsdk-xxxxx@btc-dashboard-53e09.iam.gserviceaccount.com
-FIREBASE_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\nYour private key here\n-----END PRIVATE KEY-----
-```
+The price comes from whichever API answered. The other fields are not all measured:
 
-### 4. Deploy!
+| Source | Price | 24h volume | 24h change | High / low | `vol` stored on each point |
+| --- | --- | --- | --- | --- | --- |
+| Coinbase | Spot price | Stored as `0` | Stored as `0` | Spot price ±1% | Random value from 0.5 to 2.0 |
+| Kraken | Last trade | 24h volume | Stored as `0` | 24h high and low | 24h volume ÷ 1440 |
+| Binance US | Last price | 24h base volume | 24h percent change | 24h high and low | 24h volume ÷ 1440 |
+| CoinGecko | USD price | 24h volume when the API includes it, otherwise `0` | 24h change when the API includes it, otherwise `0` | Price ±1% | Random value from 0.5 to 2.0 |
 
-Click "Create Web Service" and wait for deployment.
+Coinbase is first in line, so a healthy Coinbase response means the history `vol` field is random and the high/low band is synthetic. Kraken or Binance US have to be the source that wins for those fields to come from the exchange.
 
-The service will:
-- Start automatically
-- Fetch real BTC data from Binance
-- Push to your Firebase every 3 seconds
-- Run 24/7 for free
+## Health check
 
-### 5. Update Your Dashboard
+`GET /` returns:
 
-Your dashboard (v3.0 Firebase) will automatically receive real data!
-
-## Monitoring
-
-Visit your Render service URL to see status:
-```
-https://your-service.onrender.com/
-```
-
-Returns:
 ```json
 {
   "status": "running",
   "service": "BTC Data Service",
-  "uptime": 12345,
-  "lastUpdate": "2025-10-27T..."
+  "uptime": 12.3,
+  "lastUpdate": "2026-01-01T00:00:00.000Z"
 }
 ```
 
-## Free Tier Limits
+`uptime` is the process uptime in seconds. `lastUpdate` is the time of the HTTP request, not the time of the last successful price write.
 
-Render free tier includes:
-- 750 hours/month (plenty for 24/7 service)
-- Auto-sleeps after 15min inactivity
-- Wakes up on request
+There is no other route. This is that JSON response, rendered in a browser from the real `GET /` handler. Firebase was stubbed for the capture so the process could listen; the handler itself was not changed.
 
-The service will stay awake as long as it's making Firebase updates.
+![GET / health check](docs/health-check.png)
+
+## Tech stack
+
+- Node.js 18 or newer (`package.json` `engines`). No lockfile is committed. `GET /` was exercised on Node 22.
+- [Express](https://expressjs.com/) 4 — HTTP server
+- [axios](https://github.com/axios/axios) — exchange requests
+- [firebase-admin](https://firebase.google.com/docs/admin/setup) 12 — Realtime Database writes
+
+No test suite, Dockerfile, or frontend is included.
+
+## Run it
+
+You need a Firebase project with Realtime Database, and a service-account JSON (`project_id`, `client_email`, `private_key`).
+
+```bash
+npm install
+cp .env.example .env
+# edit .env — do not commit it
+npm start
+```
+
+`npm start` runs `node server.js`. The process listens on `PORT`, or `3000` if `PORT` is unset. Then open `http://localhost:3000/`.
+
+Startup calls `admin.credential.cert` before it listens. With the Admin SDK used by this repo, a missing project id exits immediately with `FirebaseAppError` / `app/invalid-credential` (`Service account object must contain a string "project_id" property.`).
+
+### Environment variables
+
+Required:
+
+| Variable | Role |
+| --- | --- |
+| `FIREBASE_PROJECT_ID` | Service-account `project_id` |
+| `FIREBASE_CLIENT_EMAIL` | Service-account `client_email` |
+| `FIREBASE_PRIVATE_KEY` | Service-account `private_key`. One-line values may use `\n` for line breaks; the process turns those into real newlines. |
+| `FIREBASE_DATABASE_URL` | Realtime Database URL, for example `https://your-project-id-default-rtdb.firebaseio.com` |
+
+`server.js` also reads `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_STORAGE_BUCKET`, `FIREBASE_MESSAGING_SENDER_ID`, and `FIREBASE_APP_ID` into a config object. It does not pass them to `firebase-admin`. Leave them unset unless you change the code.
+
+Copy [.env.example](.env.example) for the full list. Keep `.env`, service-account JSON, and private keys out of git. `.gitignore` already excludes them.
+
+### Hosting
+
+Any host that can run Node and inject those variables is enough. This service does not depend on a particular platform. Outbound writes to Firebase are not HTTP traffic to the process, so they do not by themselves keep a free web dyno awake. Check the host's current sleep and hour limits before counting on a free tier.
+
+The service account bypasses Firebase client security rules. The database URL is still a public endpoint, so set Realtime Database rules for any other client that can reach it.
+
+The process clears the poll interval on `SIGINT` and `SIGTERM`.
+
+## Built by
+
+John Horn ([@classic079](https://github.com/classic079)).
